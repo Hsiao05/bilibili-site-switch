@@ -33,7 +33,7 @@
 
 实测把站点偏好 Cookie user_site 设为 OVERSEAS 后，可以访问海外版。登录状态下，B 站选择 CN 还是 OVERSEAS，只看 default_sites，不再看 user_site；而登录返回时会把 default_sites 重新覆盖成账号默认值（大陆账号通常只包含 CN）。所以只改 user_site 对已登录的浏览器不起作用。
 
-### 稳定使用海外版的设置方法（以 Chrome 为例）
+### 稳定使用海外版的设置方法（以 Chrome 为例，作为插件功能的参考，无需自己执行）
 
 需要两个 Cookie（作用域都是 `.bilibili.com`、path=/）：
 
@@ -96,7 +96,7 @@
 
 另外别清理 bilibili.com 的站点数据或退出登录，否则 Cookie 会被清掉，需要重新设置。
 
-## 3. 验证修复生效
+验证修复生效：
 
 在 https://www.bilibili.com/zh-Hans 页面运行：
 
