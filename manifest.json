@@ -1,0 +1,42 @@
+{
+  "manifest_version": 3,
+  "name": "Bilibili 站点切换",
+  "version": "2.0.0",
+  "description": "一键在大陆版与国际版之间切换 Bilibili，支持多种作用档位、深度链接与外观主题。",
+  "permissions": ["cookies", "storage"],
+  "host_permissions": [
+    "*://*.bilibili.com/*",
+    "*://bilibili.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://www.bilibili.com/*",
+        "*://bilibili.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_start",
+      "all_frames": false
+    }
+  ],
+  "action": {
+    "default_title": "Bilibili 站点切换",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}
