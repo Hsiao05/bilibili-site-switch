@@ -87,6 +87,7 @@
     }
     return u.href;
   }
+  var CONFIG_COOKIE = "__bili_switch_cfg";
 
   // src/content.js
   var COOKIE_ATTRS = "; domain=.bilibili.com; path=/; max-age=31536000; SameSite=Lax";
@@ -142,7 +143,35 @@
     }
     window.location.replace(target);
   }
+  function readConfig() {
+    const raw = readCookie(CONFIG_COOKIE);
+    if (!raw) return null;
+    try {
+      return JSON.parse(decodeURIComponent(raw));
+    } catch {
+      return null;
+    }
+  }
+  function applySync() {
+    const config = readConfig();
+    if (!config || config.scope !== "global") return false;
+    const info = analyzeUrl(window.location.href);
+    if (!info) return false;
+    const desired = info.isHome ? config.homeMode : config.nonHomeMode;
+    syncCookies(desired);
+    const matches = desired === "overseas" ? info.isOverseas : !info.isOverseas;
+    if (matches) {
+      clearGuard();
+      return true;
+    }
+    const target = buildDesiredUrl(window.location.href, desired);
+    if (target && target !== window.location.href) {
+      guardedReplace(target);
+    }
+    return true;
+  }
   async function enforce() {
+    if (applySync()) return;
     let policy;
     try {
       policy = await chrome.runtime.sendMessage({ type: "getPolicy", url: window.location.href });
