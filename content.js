@@ -17,6 +17,15 @@
   ];
   var LANG_MAP = Object.fromEntries(LANG_PREFIXES.map((lang) => [lang.toLowerCase(), lang]));
   var MAIN_HOSTS = /* @__PURE__ */ new Set(["www.bilibili.com", "bilibili.com"]);
+  var PAGE_HOSTS = /* @__PURE__ */ new Set([
+    ...MAIN_HOSTS,
+    "space.bilibili.com",
+    "t.bilibili.com",
+    "search.bilibili.com",
+    "message.bilibili.com",
+    "member.bilibili.com",
+    "show.bilibili.com"
+  ]);
   function analyzeUrl(urlStr) {
     let u;
     try {
@@ -24,7 +33,9 @@
     } catch {
       return null;
     }
-    if (!MAIN_HOSTS.has(u.hostname.toLowerCase())) return null;
+    const host = u.hostname.toLowerCase();
+    if (!PAGE_HOSTS.has(host)) return null;
+    const mainHost = MAIN_HOSTS.has(host);
     const segments = u.pathname.split("/").filter(Boolean);
     let lang = null;
     if (segments.length) {
@@ -36,10 +47,12 @@
     }
     const restPath = "/" + segments.join("/");
     const siteParam = (u.searchParams.get("site") || "").trim().toUpperCase();
-    const isHome = restPath === "/" || restPath === "/index.html";
+    const isHome = mainHost && (restPath === "/" || restPath === "/index.html");
     const isOverseas = Boolean(lang) || siteParam === "OVERSEAS";
     return {
       url: u,
+      host,
+      mainHost,
       lang,
       restPath,
       isHome,
@@ -92,6 +105,8 @@
   // src/content.js
   var COOKIE_ATTRS = "; domain=.bilibili.com; path=/; max-age=31536000; SameSite=Lax";
   var GUARD_KEY = "__bili_site_switch_guard__";
+  var ROUTE_CACHE_PREFIX = "__bili_route_";
+  var ROUTE_CACHE_TTL = 6 * 60 * 60 * 1e3;
   function readCookie(name) {
     const match = document.cookie.match(
       new RegExp("(?:^|;\\s*)" + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "=([^;]*)")
@@ -152,22 +167,83 @@
       return null;
     }
   }
-  function applySync() {
-    const config = readConfig();
-    if (!config || config.scope !== "global") return false;
-    const info = analyzeUrl(window.location.href);
-    if (!info) return false;
-    const desired = info.isHome ? config.homeMode : config.nonHomeMode;
+  function routeKey(info) {
+    const segments = info.restPath.split("/").filter(Boolean);
+    if (!segments.length) return "__root__";
+    if (segments[0] === "v" && segments[1]) return "v/" + segments[1];
+    return segments[0];
+  }
+  function getCachedSupport(info) {
+    try {
+      const raw = sessionStorage.getItem(ROUTE_CACHE_PREFIX + info.host + "_" + routeKey(info));
+      if (!raw) return null;
+      const record = JSON.parse(raw);
+      if (!record || Date.now() - record.ts > ROUTE_CACHE_TTL) return null;
+      return Boolean(record.supported);
+    } catch {
+      return null;
+    }
+  }
+  function cacheSupport(info, supported) {
+    try {
+      sessionStorage.setItem(
+        ROUTE_CACHE_PREFIX + info.host + "_" + routeKey(info),
+        JSON.stringify({ supported, ts: Date.now() })
+      );
+    } catch {
+    }
+  }
+  async function redirectOverseasIfSupported(target, info) {
+    const startHref = window.location.href;
+    let supported = getCachedSupport(info);
+    if (supported == null) {
+      try {
+        const response = await fetch(target, {
+          method: "HEAD",
+          credentials: "include",
+          redirect: "manual",
+          cache: "no-store"
+        });
+        const ok = response.type === "opaqueredirect" || response.status === 0 || response.status >= 200 && response.status < 400;
+        if (ok) {
+          supported = true;
+          cacheSupport(info, true);
+        } else if (response.status === 404 || response.status === 410) {
+          supported = false;
+          cacheSupport(info, false);
+        } else {
+          return;
+        }
+      } catch {
+        return;
+      }
+    }
+    if (!supported) return;
+    if (window.location.href !== startHref) return;
+    guardedReplace(target);
+  }
+  function applyDesired(desired, info) {
     syncCookies(desired);
     const matches = desired === "overseas" ? info.isOverseas : !info.isOverseas;
     if (matches) {
       clearGuard();
-      return true;
+      return;
     }
     const target = buildDesiredUrl(window.location.href, desired);
-    if (target && target !== window.location.href) {
+    if (!target || target === window.location.href) return;
+    if (desired === "cn" || info.isHome || !info.mainHost) {
       guardedReplace(target);
+      return;
     }
+    redirectOverseasIfSupported(target, info);
+  }
+  function applySync() {
+    const config = readConfig();
+    if (!config || config.scope !== "global") return false;
+    const info = analyzeUrl(window.location.href);
+    if (!info) return true;
+    const desired = info.isHome ? config.homeMode : config.nonHomeMode;
+    applyDesired(desired, info);
     return true;
   }
   async function enforce() {
@@ -179,35 +255,27 @@
       return;
     }
     if (!policy || !policy.desired) return;
-    const desired = policy.desired;
     const info = analyzeUrl(window.location.href);
     if (!info) return;
-    syncCookies(desired);
-    const matches = desired === "overseas" ? info.isOverseas : !info.isOverseas;
-    if (matches) {
-      clearGuard();
-      return;
-    }
-    const target = buildDesiredUrl(window.location.href, desired);
-    if (target && target !== window.location.href) {
-      guardedReplace(target);
-    }
+    applyDesired(policy.desired, info);
   }
-  var lastHref = window.location.href;
-  function checkLocationChange() {
-    if (window.location.href !== lastHref) {
-      lastHref = window.location.href;
-      enforce();
-    }
+  if (analyzeUrl(window.location.href)) {
+    let lastHref = window.location.href;
+    const checkLocationChange = () => {
+      if (window.location.href !== lastHref) {
+        lastHref = window.location.href;
+        enforce();
+      }
+    };
+    enforce();
+    window.addEventListener("popstate", checkLocationChange);
+    window.addEventListener("hashchange", checkLocationChange);
+    setInterval(checkLocationChange, 600);
+    chrome.runtime.onMessage.addListener((message) => {
+      if (message && message.type === "enforce") {
+        lastHref = window.location.href;
+        enforce();
+      }
+    });
   }
-  enforce();
-  window.addEventListener("popstate", checkLocationChange);
-  window.addEventListener("hashchange", checkLocationChange);
-  setInterval(checkLocationChange, 600);
-  chrome.runtime.onMessage.addListener((message) => {
-    if (message && message.type === "enforce") {
-      lastHref = window.location.href;
-      enforce();
-    }
-  });
 })();
