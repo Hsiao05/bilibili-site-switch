@@ -21,7 +21,7 @@
   - **浏览器全局**（默认）：所有 B 站页面按「首页」与「非首页页面」的各自设置强制生效；被 B 站重路由后也会自动拽回。
   - **仅当前页**：只对当前绑定的 B 站标签页生效，其他标签页不受影响。
 - **首页 / 非首页页面**：分别设置大陆版或国际版，可组合为「首页国际版、其他大陆版」等。
-- **外观**：跟随设备（默认）/ 浅色 / 深色；界面组件使用 Fluent UI React v9。
+- **外观**：跟随设备（默认）/ 浅色 / 深色。
 - 切换会写入两个站点偏好 Cookie（域 `.bilibili.com`，路径 `/`，有效期一年）：
   - 国际版：`user_site=OVERSEAS`，`default_sites=["OVERSEAS"]`（URL 编码存储）
   - 大陆版：`user_site=CN`，`default_sites=["CN"]`
@@ -46,7 +46,7 @@
 
 注意不要写成 `["CN","OVERSEAS"]`：passport 相关页面的逻辑是“只要 default_sites 包含 CN，在海外路径 /zh-Hans 上就会跳回 CN”，所以只保留 OVERSEAS 才不会来回跳。
 
-操作时机：先完成登录并等页面跳转结束，再在任意 bilibili.com 页面打开 DevTools Console 执行：
+操作时机：先完成登录并等页面跳转结束，再在任意 bilibili.com 页面打开 DevTools Console 执行（插件原理参考，不需要自己执行）：
 
 ```js
 (() => {
@@ -98,7 +98,7 @@
 
 另外别清理 bilibili.com 的站点数据或退出登录，否则 Cookie 会被清掉，需要重新设置。
 
-## 3. 验证修复生效
+验证修复生效（插件原理参考，不需要自己执行）：
 
 在 https://www.bilibili.com/zh-Hans 页面运行：
 
