@@ -1,9 +1,12 @@
 {
   "manifest_version": 3,
   "name": "Bilibili 站点切换",
-  "version": "2.0.0",
+  "version": "2.1.1",
   "description": "一键在大陆版与国际版之间切换 Bilibili，支持多种作用档位、深度链接与外观主题。",
-  "permissions": ["cookies", "storage"],
+  "permissions": [
+    "cookies",
+    "storage"
+  ],
   "host_permissions": [
     "*://*.bilibili.com/*",
     "*://bilibili.com/*"
@@ -18,7 +21,9 @@
         "*://www.bilibili.com/*",
         "*://bilibili.com/*"
       ],
-      "js": ["content.js"],
+      "js": [
+        "content.js"
+      ],
       "run_at": "document_start",
       "all_frames": false
     }
