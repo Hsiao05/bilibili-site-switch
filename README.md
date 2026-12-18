@@ -27,7 +27,7 @@
   - 大陆版：`user_site=CN`，`default_sites=["CN"]`
 - 另外会写入一个内部配置 Cookie `__bili_switch_cfg`，用于在页面脚本执行前同步当前档位与首页/非首页设置。
 - 已打开的 B 站标签页会自动跳转/刷新，使新设置生效。
-- 适配主站 `www.bilibili.com` 及 `space`（UP 主空间）、`t`（动态）、`search`（搜索）、`message`、`member`、`show` 等子域名；对主站会先探测 `/zh-Hans` 路由是否存在，存在才跳转，像 `/v/popular/all`、专栏、直播等没有国际版路由的页面会保留原页面而不是跳到 404。
+- 适配主站 `www.bilibili.com` 及 `space`（UP 主空间）、`t`（动态）、`search`（搜索）、`message`、`member`、`show` 等子域名；会先探测 `/zh-Hans` 路由是否存在，存在才跳转。像 `/v/popular/all`、专栏、动态详情 `t.bilibili.com/<id>`、`www.bilibili.com/opus/<id>`、直播等没有国际版路由的页面会保留原页面而不是跳到 404；误入无效的 `/zh-Hans/...` 地址时会自动回退到可用的原路径。
 - 重新登录 B 站后，登录流程可能把 `default_sites` 改回账号默认值，在弹窗里重新点一次对应版本即可。扩展只读写上述偏好 Cookie 与内部配置 Cookie，不会读取或修改登录 Cookie。
 
 ## 原理
@@ -40,10 +40,10 @@
 
 需要两个 Cookie（作用域都是 `.bilibili.com`、path=/）：
 
-| Cookie            | 值               | 说明                                        |
-| ----------------- | ---------------- | ------------------------------------------- |
-| `user_site`     | `OVERSEAS`     | 登录前/未登录、服务端跳转以及页面脚本回写用 |
-| `default_sites` | `["OVERSEAS"]` | 登录态下决定站点；只放 OVERSEAS             |
+| Cookie | 值 | 说明 |
+|---|---|---|
+| `user_site` | `OVERSEAS` | 登录前/未登录、服务端跳转以及页面脚本回写用 |
+| `default_sites` | `["OVERSEAS"]` | 登录态下决定站点；只放 OVERSEAS |
 
 注意不要写成 `["CN","OVERSEAS"]`：passport 相关页面的逻辑是“只要 default_sites 包含 CN，在海外路径 /zh-Hans 上就会跳回 CN”，所以只保留 OVERSEAS 才不会来回跳。
 
