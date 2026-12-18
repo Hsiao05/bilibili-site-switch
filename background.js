@@ -16,7 +16,7 @@ var LANG_PREFIXES = [
 ];
 var LANG_MAP = Object.fromEntries(LANG_PREFIXES.map((lang) => [lang.toLowerCase(), lang]));
 var MAIN_HOSTS = /* @__PURE__ */ new Set(["www.bilibili.com", "bilibili.com"]);
-var SCOPES = ["global", "home", "current", "homeOverseasOtherCn"];
+var SCOPES = ["global", "current"];
 var MODES = ["cn", "overseas"];
 var THEMES = ["system", "light", "dark"];
 function isMainBiliUrl(urlStr) {
@@ -102,19 +102,18 @@ function buildDesiredUrl(urlStr, desired, preferredLang = "zh-Hans") {
 function desiredFor(urlStr, settings, tabId) {
   const info = analyzeUrl(urlStr);
   if (!info) return null;
-  switch (settings.scope) {
-    case "global":
-      return settings.mode;
-    case "home":
-      return info.isHome ? settings.mode : "cn";
-    case "homeOverseasOtherCn":
-      return info.isHome ? "overseas" : "cn";
-    case "current":
-      return settings.boundTabId != null && tabId === settings.boundTabId ? settings.mode : null;
-    default:
-      return null;
+  if (settings.scope === "global") {
+    return info.isHome ? settings.homeMode : settings.nonHomeMode;
   }
+  if (settings.scope === "current") {
+    if (settings.boundTabId != null && tabId === settings.boundTabId) {
+      return info.isHome ? settings.homeMode : settings.nonHomeMode;
+    }
+    return null;
+  }
+  return null;
 }
+var CONFIG_COOKIE = "__bili_switch_cfg";
 var COOKIE_TARGETS = {
   cn: { userSite: "CN", defaultSites: '["CN"]' },
   overseas: { userSite: "OVERSEAS", defaultSites: '["OVERSEAS"]' }
@@ -124,8 +123,9 @@ var COOKIE_TARGETS = {
 var BILI_TAB_PATTERNS = ["*://www.bilibili.com/*", "*://bilibili.com/*"];
 var EXPIRY_SECONDS = 365 * 24 * 60 * 60;
 var DEFAULT_SETTINGS = {
-  mode: "overseas",
   scope: "global",
+  homeMode: "cn",
+  nonHomeMode: "cn",
   theme: "system",
   boundTabId: null
 };
@@ -136,12 +136,47 @@ function enqueue(task) {
   });
   return next;
 }
+function normalizeMode(value, fallback = "cn") {
+  return MODES.includes(value) ? value : fallback;
+}
+function migrateSettings(raw, cookieMode = "cn") {
+  if (!raw || typeof raw !== "object") {
+    return { ...DEFAULT_SETTINGS, homeMode: cookieMode, nonHomeMode: cookieMode };
+  }
+  const settings = { ...raw };
+  const legacyMode = normalizeMode(settings.mode, normalizeMode(settings.homeMode, cookieMode));
+  const hasNewModes = MODES.includes(settings.homeMode) && MODES.includes(settings.nonHomeMode);
+  if (!hasNewModes) {
+    if (settings.scope === "home") {
+      settings.homeMode = legacyMode;
+      settings.nonHomeMode = "cn";
+      settings.scope = "global";
+    } else if (settings.scope === "homeOverseasOtherCn") {
+      settings.homeMode = "overseas";
+      settings.nonHomeMode = "cn";
+      settings.scope = "global";
+    } else {
+      settings.homeMode = normalizeMode(settings.homeMode, legacyMode);
+      settings.nonHomeMode = normalizeMode(settings.nonHomeMode, legacyMode);
+    }
+  } else {
+    settings.homeMode = normalizeMode(settings.homeMode);
+    settings.nonHomeMode = normalizeMode(settings.nonHomeMode);
+  }
+  if (!SCOPES.includes(settings.scope)) settings.scope = "global";
+  if (!THEMES.includes(settings.theme)) settings.theme = "system";
+  if (settings.scope !== "current" || typeof settings.boundTabId !== "number") {
+    settings.boundTabId = null;
+  }
+  delete settings.mode;
+  return { ...DEFAULT_SETTINGS, ...settings };
+}
 async function detectCookieMode() {
   const cookies = await chrome.cookies.getAll({ domain: "bilibili.com" });
   const pick = (name) => {
-    const list = cookies.filter((c) => c.name === name);
+    const list = cookies.filter((cookie) => cookie.name === name);
     if (!list.length) return null;
-    const preferred = list.find((c) => c.domain === ".bilibili.com" && c.path === "/") || list[list.length - 1];
+    const preferred = list.find((cookie) => cookie.domain === ".bilibili.com" && cookie.path === "/") || list[list.length - 1];
     return preferred.value;
   };
   const userSite = pick("user_site");
@@ -151,7 +186,7 @@ async function detectCookieMode() {
     try {
       const parsed = JSON.parse(decodeURIComponent(rawSites));
       if (Array.isArray(parsed)) {
-        sites = parsed.filter((s) => s === "CN" || s === "OVERSEAS");
+        sites = parsed.filter((site) => site === "CN" || site === "OVERSEAS");
       }
     } catch {
       sites = [];
@@ -163,32 +198,45 @@ async function detectCookieMode() {
   }
   return "cn";
 }
-async function initStorage() {
-  const stored = await chrome.storage.local.get("settings");
-  let settings = stored.settings;
-  if (!settings) {
-    settings = { ...DEFAULT_SETTINGS, mode: await detectCookieMode() };
-  } else {
-    settings = { ...DEFAULT_SETTINGS, ...settings };
-    if (!MODES.includes(settings.mode)) settings.mode = "cn";
-    if (!SCOPES.includes(settings.scope)) settings.scope = "global";
-    if (!THEMES.includes(settings.theme)) settings.theme = "system";
-    if (settings.scope !== "current") settings.boundTabId = null;
+async function setConfigCookie(settings) {
+  const payload = {
+    scope: settings.scope,
+    homeMode: settings.homeMode,
+    nonHomeMode: settings.nonHomeMode,
+    boundTabId: settings.boundTabId
+  };
+  try {
+    await chrome.cookies.set({
+      url: "https://www.bilibili.com/",
+      domain: ".bilibili.com",
+      path: "/",
+      secure: true,
+      sameSite: "lax",
+      expirationDate: Math.floor(Date.now() / 1e3) + EXPIRY_SECONDS,
+      name: CONFIG_COOKIE,
+      value: encodeURIComponent(JSON.stringify(payload))
+    });
+  } catch {
   }
-  await chrome.storage.local.set({ settings });
-  return settings;
-}
-async function getSettings() {
-  const stored = await chrome.storage.local.get("settings");
-  if (stored.settings) {
-    const settings = { ...DEFAULT_SETTINGS, ...stored.settings };
-    if (settings.scope !== "current") settings.boundTabId = null;
-    return settings;
-  }
-  return initStorage();
 }
 async function saveSettings(settings) {
   await chrome.storage.local.set({ settings });
+  await setConfigCookie(settings);
+  return settings;
+}
+async function initStorage() {
+  const stored = await chrome.storage.local.get("settings");
+  const cookieMode = await detectCookieMode();
+  const settings = stored.settings ? migrateSettings(stored.settings, cookieMode) : { ...DEFAULT_SETTINGS, homeMode: cookieMode, nonHomeMode: cookieMode };
+  return saveSettings(settings);
+}
+async function getSettings() {
+  const stored = await chrome.storage.local.get("settings");
+  if (!stored.settings) return initStorage();
+  const settings = migrateSettings(stored.settings);
+  if (JSON.stringify(settings) !== JSON.stringify(stored.settings)) {
+    return saveSettings(settings);
+  }
   return settings;
 }
 async function removeCookieVariants(name) {
@@ -281,9 +329,20 @@ async function buildState() {
       };
     }
   }
+  let topMode = null;
+  if (settings.scope === "global") {
+    topMode = settings.homeMode === settings.nonHomeMode ? settings.homeMode : null;
+  } else {
+    const target = boundTab && boundTab.isBili ? boundTab : active && isMainBiliUrl(active.url) ? active : null;
+    if (target) {
+      const info = analyzeUrl(target.url);
+      if (info) topMode = info.isHome ? settings.homeMode : settings.nonHomeMode;
+    }
+  }
   return {
     ok: true,
     settings,
+    topMode,
     activeTab: active ? {
       id: active.id,
       url: active.url || null,
@@ -299,61 +358,100 @@ async function updateSettings(patch = {}) {
   if (patch.theme && THEMES.includes(patch.theme)) {
     settings.theme = patch.theme;
   }
-  const requestedMode = patch.mode && MODES.includes(patch.mode) && settings.scope !== "homeOverseasOtherCn";
-  if (requestedMode) {
-    settings.mode = patch.mode;
-  }
-  const requestedScope = patch.scope && SCOPES.includes(patch.scope);
-  if (requestedScope) {
+  let requestedScope = null;
+  if (patch.scope && SCOPES.includes(patch.scope)) {
+    requestedScope = patch.scope;
     settings.scope = patch.scope;
   }
-  if (settings.scope === "current" && (requestedScope || requestedMode)) {
-    const active = await getActiveTab();
-    if (active && isMainBiliUrl(active.url)) {
-      settings.boundTabId = active.id;
-    } else if (requestedScope || settings.boundTabId == null) {
-      const picked = await pickCurrentTab(settings);
-      settings.boundTabId = picked ? picked.id : null;
+  const active = await getActiveTab();
+  const activeIsBili = Boolean(active && isMainBiliUrl(active.url));
+  if (settings.scope === "current") {
+    if (requestedScope || patch.mode || settings.boundTabId == null) {
+      let target = null;
+      if (activeIsBili) {
+        target = active;
+      } else if (settings.boundTabId != null) {
+        const bound = await chrome.tabs.get(settings.boundTabId).catch(() => null);
+        if (bound && isMainBiliUrl(bound.url)) target = bound;
+      }
+      if (!target) target = await pickCurrentTab(settings);
+      if (requestedScope || patch.mode) {
+        settings.boundTabId = activeIsBili ? active.id : target ? target.id : null;
+      } else if (settings.boundTabId == null && target) {
+        settings.boundTabId = target.id;
+      }
     }
-  } else if (settings.scope !== "current" && requestedScope) {
+  } else if (requestedScope) {
     settings.boundTabId = null;
+  }
+  const homeRequested = patch.homeMode && MODES.includes(patch.homeMode);
+  const nonHomeRequested = patch.nonHomeMode && MODES.includes(patch.nonHomeMode);
+  if (homeRequested) settings.homeMode = patch.homeMode;
+  if (nonHomeRequested) settings.nonHomeMode = patch.nonHomeMode;
+  if (patch.mode && MODES.includes(patch.mode)) {
+    if (settings.scope === "global") {
+      settings.homeMode = patch.mode;
+      settings.nonHomeMode = patch.mode;
+    } else {
+      let target = null;
+      if (settings.boundTabId != null) {
+        target = await chrome.tabs.get(settings.boundTabId).catch(() => null);
+      }
+      if (!target || !isMainBiliUrl(target.url)) {
+        target = activeIsBili ? active : await pickCurrentTab(settings);
+      }
+      if (target) {
+        if (settings.boundTabId == null) settings.boundTabId = target.id;
+        const info = analyzeUrl(target.url);
+        if (info && info.isHome) {
+          settings.homeMode = patch.mode;
+        } else if (info) {
+          settings.nonHomeMode = patch.mode;
+        } else {
+          settings.homeMode = patch.mode;
+          settings.nonHomeMode = patch.mode;
+        }
+      } else {
+        settings.homeMode = patch.mode;
+        settings.nonHomeMode = patch.mode;
+      }
+    }
   }
   await saveSettings(settings);
   const scopeChanged = settings.scope !== prev.scope;
-  const modeChanged = settings.mode !== prev.mode;
+  const homeModeChanged = settings.homeMode !== prev.homeMode;
+  const nonHomeModeChanged = settings.nonHomeMode !== prev.nonHomeMode;
+  const modeRequested = Boolean(patch.mode && MODES.includes(patch.mode));
   if (settings.scope === "global") {
-    if (scopeChanged || modeChanged || requestedMode) {
-      await setPreferenceCookies(settings.mode);
-      const tabs = await getBiliTabs();
-      await Promise.all(tabs.map((tab) => applyToTab(tab, settings.mode)));
-    }
-  } else if (settings.scope === "home") {
-    if (scopeChanged || modeChanged || requestedMode) {
-      await setPreferenceCookies(settings.mode);
+    if (scopeChanged || modeRequested || homeModeChanged || nonHomeModeChanged) {
+      let jarMode = settings.homeMode;
+      if (activeIsBili) {
+        const activeInfo = analyzeUrl(active.url);
+        if (activeInfo) {
+          jarMode = activeInfo.isHome ? settings.homeMode : settings.nonHomeMode;
+        }
+      }
+      await setPreferenceCookies(jarMode);
       const tabs = await getBiliTabs();
       for (const tab of tabs) {
         const info = analyzeUrl(tab.url);
         if (!info) continue;
-        await applyToTab(tab, info.isHome ? settings.mode : "cn");
+        if (scopeChanged || modeRequested || info.isHome && homeModeChanged || !info.isHome && nonHomeModeChanged) {
+          await applyToTab(tab, info.isHome ? settings.homeMode : settings.nonHomeMode);
+        }
       }
     }
-  } else if (settings.scope === "current") {
-    if ((scopeChanged || modeChanged || requestedMode) && settings.boundTabId != null) {
-      const tab = await chrome.tabs.get(settings.boundTabId).catch(() => null);
-      if (tab && isMainBiliUrl(tab.url)) {
-        await setPreferenceCookies(settings.mode);
-        await applyToTab(tab, settings.mode);
-      }
-    }
-  } else if (settings.scope === "homeOverseasOtherCn") {
-    if (scopeChanged) {
-      await setPreferenceCookies("cn");
-      const tabs = await getBiliTabs();
-      for (const tab of tabs) {
-        const info = analyzeUrl(tab.url);
-        if (!info) continue;
-        const desired = info.isHome ? "overseas" : "cn";
-        await applyToTab(tab, desired);
+  } else if (settings.scope === "current" && settings.boundTabId != null) {
+    const tab = await chrome.tabs.get(settings.boundTabId).catch(() => null);
+    if (tab && isMainBiliUrl(tab.url)) {
+      const info = analyzeUrl(tab.url);
+      if (info) {
+        const relevant = scopeChanged || modeRequested || info.isHome && homeModeChanged || !info.isHome && nonHomeModeChanged;
+        if (relevant) {
+          const desired = info.isHome ? settings.homeMode : settings.nonHomeMode;
+          await setPreferenceCookies(desired);
+          await applyToTab(tab, desired);
+        }
       }
     }
   }
@@ -400,8 +498,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const desired = desiredFor(url, settings, sender.tab?.id);
       return {
         desired,
-        mode: settings.mode,
-        scope: settings.scope
+        scope: settings.scope,
+        homeMode: settings.homeMode,
+        nonHomeMode: settings.nonHomeMode
       };
     })().then(sendResponse).catch(() => sendResponse({ desired: null }));
     return true;
