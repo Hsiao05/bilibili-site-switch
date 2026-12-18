@@ -16,6 +16,15 @@ var LANG_PREFIXES = [
 ];
 var LANG_MAP = Object.fromEntries(LANG_PREFIXES.map((lang) => [lang.toLowerCase(), lang]));
 var MAIN_HOSTS = /* @__PURE__ */ new Set(["www.bilibili.com", "bilibili.com"]);
+var PAGE_HOSTS = /* @__PURE__ */ new Set([
+  ...MAIN_HOSTS,
+  "space.bilibili.com",
+  "t.bilibili.com",
+  "search.bilibili.com",
+  "message.bilibili.com",
+  "member.bilibili.com",
+  "show.bilibili.com"
+]);
 var SCOPES = ["global", "current"];
 var MODES = ["cn", "overseas"];
 var THEMES = ["system", "light", "dark"];
@@ -24,7 +33,7 @@ function isMainBiliUrl(urlStr) {
   try {
     const u = new URL(urlStr);
     if (u.protocol !== "https:" && u.protocol !== "http:") return false;
-    return MAIN_HOSTS.has(u.hostname.toLowerCase());
+    return PAGE_HOSTS.has(u.hostname.toLowerCase());
   } catch {
     return false;
   }
@@ -36,7 +45,9 @@ function analyzeUrl(urlStr) {
   } catch {
     return null;
   }
-  if (!MAIN_HOSTS.has(u.hostname.toLowerCase())) return null;
+  const host = u.hostname.toLowerCase();
+  if (!PAGE_HOSTS.has(host)) return null;
+  const mainHost = MAIN_HOSTS.has(host);
   const segments = u.pathname.split("/").filter(Boolean);
   let lang = null;
   if (segments.length) {
@@ -48,10 +59,12 @@ function analyzeUrl(urlStr) {
   }
   const restPath = "/" + segments.join("/");
   const siteParam = (u.searchParams.get("site") || "").trim().toUpperCase();
-  const isHome = restPath === "/" || restPath === "/index.html";
+  const isHome = mainHost && (restPath === "/" || restPath === "/index.html");
   const isOverseas = Boolean(lang) || siteParam === "OVERSEAS";
   return {
     url: u,
+    host,
+    mainHost,
     lang,
     restPath,
     isHome,
@@ -120,7 +133,7 @@ var COOKIE_TARGETS = {
 };
 
 // src/background.js
-var BILI_TAB_PATTERNS = ["*://www.bilibili.com/*", "*://bilibili.com/*"];
+var BILI_TAB_PATTERNS = ["*://*.bilibili.com/*", "*://bilibili.com/*"];
 var EXPIRY_SECONDS = 365 * 24 * 60 * 60;
 var DEFAULT_SETTINGS = {
   scope: "global",
@@ -308,12 +321,23 @@ async function applyToTab(tab, desired) {
   const matches = desired === "overseas" ? info.isOverseas : !info.isOverseas;
   if (matches) {
     await chrome.tabs.reload(tab.id).catch(() => null);
-  } else {
+    return;
+  }
+  if (desired === "cn") {
     const target = buildDesiredUrl(tab.url, desired);
     if (target && target !== tab.url) {
       await chrome.tabs.update(tab.id, { url: target }).catch(() => null);
     }
+    return;
   }
+  if (info.isHome || !info.mainHost) {
+    const target = buildDesiredUrl(tab.url, desired);
+    if (target && target !== tab.url) {
+      await chrome.tabs.update(tab.id, { url: target }).catch(() => null);
+      return;
+    }
+  }
+  await chrome.tabs.reload(tab.id).catch(() => null);
 }
 async function buildState() {
   const settings = await getSettings();
