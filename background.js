@@ -330,13 +330,6 @@ async function applyToTab(tab, desired) {
     }
     return;
   }
-  if (info.isHome || !info.mainHost) {
-    const target = buildDesiredUrl(tab.url, desired);
-    if (target && target !== tab.url) {
-      await chrome.tabs.update(tab.id, { url: target }).catch(() => null);
-      return;
-    }
-  }
   await chrome.tabs.reload(tab.id).catch(() => null);
 }
 async function buildState() {
