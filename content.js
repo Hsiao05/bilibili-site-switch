@@ -170,12 +170,16 @@
   function routeKey(info) {
     const segments = info.restPath.split("/").filter(Boolean);
     if (!segments.length) return "__root__";
+    if (/^\d+$/.test(segments[0])) return ":numeric" + (segments[1] ? "/" + segments[1] : "");
     if (segments[0] === "v" && segments[1]) return "v/" + segments[1];
     return segments[0];
   }
+  function cacheKey(info) {
+    return ROUTE_CACHE_PREFIX + info.host + "_" + routeKey(info);
+  }
   function getCachedSupport(info) {
     try {
-      const raw = sessionStorage.getItem(ROUTE_CACHE_PREFIX + info.host + "_" + routeKey(info));
+      const raw = sessionStorage.getItem(cacheKey(info));
       if (!raw) return null;
       const record = JSON.parse(raw);
       if (!record || Date.now() - record.ts > ROUTE_CACHE_TTL) return null;
@@ -186,56 +190,90 @@
   }
   function cacheSupport(info, supported) {
     try {
-      sessionStorage.setItem(
-        ROUTE_CACHE_PREFIX + info.host + "_" + routeKey(info),
-        JSON.stringify({ supported, ts: Date.now() })
-      );
+      sessionStorage.setItem(cacheKey(info), JSON.stringify({ supported, ts: Date.now() }));
     } catch {
     }
   }
-  async function redirectOverseasIfSupported(target, info) {
+  async function probeSupport(url) {
+    try {
+      const response = await fetch(url, {
+        method: "HEAD",
+        credentials: "include",
+        redirect: "manual",
+        cache: "no-store"
+      });
+      if (response.type === "opaqueredirect" || response.status === 0 || response.status >= 200 && response.status < 400) {
+        return true;
+      }
+      if (response.status === 404 || response.status === 410) return false;
+      return null;
+    } catch {
+      return null;
+    }
+  }
+  async function handleOverseas(info) {
     const startHref = window.location.href;
-    let supported = getCachedSupport(info);
-    if (supported == null) {
-      try {
-        const response = await fetch(target, {
-          method: "HEAD",
-          credentials: "include",
-          redirect: "manual",
-          cache: "no-store"
-        });
-        const ok = response.type === "opaqueredirect" || response.status === 0 || response.status >= 200 && response.status < 400;
-        if (ok) {
-          supported = true;
-          cacheSupport(info, true);
-        } else if (response.status === 404 || response.status === 410) {
-          supported = false;
-          cacheSupport(info, false);
-        } else {
+    if (info.lang) {
+      let supported2 = getCachedSupport(info);
+      if (supported2 == null) {
+        supported2 = await probeSupport(startHref);
+        if (supported2 == null) {
+          clearGuard();
           return;
         }
-      } catch {
+        cacheSupport(info, supported2);
+      }
+      if (supported2) {
+        clearGuard();
         return;
       }
+      if (window.location.href !== startHref) return;
+      const fallback = buildDesiredUrl(startHref, "cn");
+      if (fallback && fallback !== startHref) {
+        guardedReplace(fallback);
+      }
+      return;
     }
-    if (!supported) return;
+    if (info.isOverseas) {
+      clearGuard();
+      return;
+    }
+    let supported = getCachedSupport(info);
+    const target = buildDesiredUrl(startHref, "overseas");
+    if (!target || target === startHref) {
+      clearGuard();
+      return;
+    }
+    if (supported == null) {
+      supported = await probeSupport(target);
+      if (supported == null) {
+        clearGuard();
+        return;
+      }
+      cacheSupport(info, supported);
+    }
+    if (!supported) {
+      clearGuard();
+      return;
+    }
     if (window.location.href !== startHref) return;
     guardedReplace(target);
   }
   function applyDesired(desired, info) {
     syncCookies(desired);
-    const matches = desired === "overseas" ? info.isOverseas : !info.isOverseas;
-    if (matches) {
-      clearGuard();
+    if (desired === "cn") {
+      const matches = !info.isOverseas;
+      if (matches) {
+        clearGuard();
+        return;
+      }
+      const target = buildDesiredUrl(window.location.href, "cn");
+      if (target && target !== window.location.href) {
+        guardedReplace(target);
+      }
       return;
     }
-    const target = buildDesiredUrl(window.location.href, desired);
-    if (!target || target === window.location.href) return;
-    if (desired === "cn" || info.isHome || !info.mainHost) {
-      guardedReplace(target);
-      return;
-    }
-    redirectOverseasIfSupported(target, info);
+    handleOverseas(info);
   }
   function applySync() {
     const config = readConfig();
