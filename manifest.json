@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Bilibili 站点切换",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "一键在大陆版与国际版之间切换 Bilibili，支持多种作用档位、深度链接与外观主题。",
   "permissions": [
     "cookies",
